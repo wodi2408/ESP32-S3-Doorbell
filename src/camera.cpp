@@ -4,6 +4,7 @@
 #include "esp_camera.h"
 
 #include "camera_pins.h"
+#include "config.h"
 
 bool camera_begin()
 {
@@ -17,7 +18,9 @@ bool camera_begin()
 
     Serial.printf("PSRAM: %s\n", psramFound() ? "OK" : "NICHT GEFUNDEN");
 
-    camera_config_t config;
+    // Neue esp32-camera-Versionen enthalten weitere Felder. Nullinitialisierung
+    // verhindert, dass diese zufällige Stack-Werte erhalten.
+    camera_config_t config = {};
 
     config.ledc_channel = LEDC_CHANNEL_0;
     config.ledc_timer   = LEDC_TIMER_0;
@@ -42,16 +45,19 @@ bool camera_begin()
     config.pin_pwdn  = CAM_PIN_PWDN;
     config.pin_reset = CAM_PIN_RESET;
 
-    config.xclk_freq_hz = 20000000;
+    // Verified with the separate native self-test for the Adafruit OV5640
+    // breakout in EXT-XCLK mode.
+    config.xclk_freq_hz = 24000000;
 
-    // Stabilste Einstellung für OV5640
+    // RGB565 is the known-working capture format for the current camera wiring.
+    // HTTP handlers convert it to JPEG for browsers.
     config.pixel_format = PIXFORMAT_RGB565;
-    config.frame_size   = FRAMESIZE_QVGA;
+    config.frame_size   = CAMERA_FRAME_SIZE;
 
-    config.jpeg_quality = 20;
+    config.jpeg_quality = CAMERA_JPEG_QUALITY;
 
-    config.fb_count     = 1;
-    config.grab_mode    = CAMERA_GRAB_LATEST;
+    config.fb_count     = CAMERA_FB_COUNT;
+    config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
     config.fb_location  = CAMERA_FB_IN_PSRAM;
 
     Serial.println("Initialisiere Kamera...");
@@ -65,24 +71,52 @@ bool camera_begin()
     }
 
     sensor_t *sensor = esp_camera_sensor_get();
+    if (sensor == nullptr)
+    {
+        Serial.println("Kamera Fehler: Sensor nicht verfügbar");
+        return false;
+    }
 
-    sensor->set_framesize(sensor, FRAMESIZE_QVGA);
+    sensor->set_framesize(sensor, CAMERA_FRAME_SIZE);
     sensor->set_pixformat(sensor, PIXFORMAT_RGB565);
 
     Serial.printf("OV5640 erkannt (PID: 0x%04X)\n", sensor->id.PID);
 
-    // Erste Bilder verwerfen
-    delay(500);
+    // The proven setup needs a short sensor settling period. I2C detection only
+    // proves that the OV5640 control interface works; DVP frames can be ready
+    // noticeably later.
+    delay(1000);
 
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 5; ++i)
     {
-        camera_fb_t *tmp = esp_camera_fb_get();
-
-        if (tmp)
-            esp_camera_fb_return(tmp);
-
-        delay(50);
+        camera_fb_t *discard = esp_camera_fb_get();
+        if (discard != nullptr)
+        {
+            esp_camera_fb_return(discard);
+        }
+        delay(100);
     }
+
+    Serial.println("Warte auf erstes Kamera-Testbild...");
+    camera_fb_t *test_frame = nullptr;
+    for (int i = 0; i < 10; ++i)
+    {
+        test_frame = esp_camera_fb_get();
+        if (test_frame != nullptr)
+        {
+            break;
+        }
+        delay(200);
+    }
+
+    if (test_frame == nullptr)
+    {
+        Serial.println("Kamera Fehler: OV5640 erkannt, aber nach Wiederholungsversuchen kein Bild-Frame verfügbar");
+        return false;
+    }
+    Serial.printf("Kamera-Testbild: %u Bytes (Format %d)\n",
+                  static_cast<unsigned>(test_frame->len), test_frame->format);
+    esp_camera_fb_return(test_frame);
 
     Serial.println("Kamera bereit.");
 

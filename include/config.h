@@ -6,9 +6,12 @@
 
 #define CAMERA_JPEG_QUALITY 12
 
-#define CAMERA_FRAME_SIZE FRAMESIZE_XGA
+// QVGA is a reliable starting point for the OV5640 MJPEG stream. Raise this
+// later (for example to FRAMESIZE_VGA) once camera capture is confirmed.
+#define CAMERA_FRAME_SIZE FRAMESIZE_QVGA
 
-#define CAMERA_FB_COUNT 2
+// One RGB565 framebuffer is the stable choice while Wi-Fi is active.
+#define CAMERA_FB_COUNT 1
 
 // Netzwerk auswählen
 #define USE_WIFI true
